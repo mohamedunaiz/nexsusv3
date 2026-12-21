@@ -1,7 +1,12 @@
 /**
- * NEXSUSv3 Production Relational Database & Isolated Object Storage Engine
+ * NEXSUSv3 local file-backed state store and sample quarantine.
  *
- * Implements the 16 structured tables:
+ * IMPORTANT: this is a single-process JSON snapshot adapter, not a relational
+ * database. Use it for local/single-instance operation only. Production
+ * multi-instance deployments must use the PostgreSQL adapter planned in
+ * docs/database-persistence.md.
+ *
+ * Current logical collections:
  *   users, cases, investigations, tasks, evidence, iocs, findings,
  *   agent_events, malware_samples, analyses, datasets, models,
  *   reports, detection_rules, tools, audit_logs
@@ -10,7 +15,6 @@
  */
 
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
 
@@ -71,8 +75,9 @@ export interface IsolatedSandboxTelemetry {
   };
 }
 
-// Store production state strictly outside the Git repository tree in OS temp/var storage
-const PRODUCTION_STORAGE_ROOT = path.join(os.tmpdir(), 'nexsus_v3_production_storage');
+// Keep runtime state outside source control. Set NEXSUS_DATA_DIR to a durable mounted volume in deployments.
+// The default ./data/nexsus path is ignored by Git and survives ordinary local restarts.
+const PRODUCTION_STORAGE_ROOT = path.resolve(process.env.NEXSUS_DATA_DIR?.trim() || path.join(process.cwd(), 'data', 'nexsus'));
 const DB_SNAPSHOT_PATH = path.join(PRODUCTION_STORAGE_ROOT, 'relational_tables.db.json');
 const QUARANTINE_DIR = path.join(PRODUCTION_STORAGE_ROOT, 'quarantine_vault');
 const OBJECT_STORAGE_DIR = path.join(PRODUCTION_STORAGE_ROOT, 'object_storage_samples');
@@ -162,39 +167,47 @@ class ProductionRelationalDB {
       if (fs.existsSync(DB_SNAPSHOT_PATH)) {
         loaded = JSON.parse(fs.readFileSync(DB_SNAPSHOT_PATH, 'utf8'));
       }
-    } catch {
-      loaded = null;
+    } catch (error) {
+      throw new Error(`[NEXSUS DB] Failed to read persisted snapshot at ${DB_SNAPSHOT_PATH}; refusing to replace it with defaults.`, { cause: error });
     }
 
     this.tables = {
-      users: loaded?.users?.length ? loaded.users : [...DEFAULT_USERS],
-      cases: loaded?.cases?.length ? loaded.cases : [...(defaults.cases || [])],
-      investigations: loaded?.investigations?.length ? loaded.investigations : [...(defaults.investigations || [])],
-      tasks: loaded?.tasks?.length ? loaded.tasks : [...(defaults.tasks || [])],
-      evidence: loaded?.evidence?.length ? loaded.evidence : [...(defaults.evidence || [])],
-      iocs: loaded?.iocs?.length ? loaded.iocs : [...(defaults.iocs || [])],
-      findings: loaded?.findings?.length ? loaded.findings : [...(defaults.findings || [])],
-      agent_events: loaded?.agent_events && Object.keys(loaded.agent_events).length > 0
+      users: Array.isArray(loaded?.users) ? loaded.users : [...DEFAULT_USERS],
+      cases: Array.isArray(loaded?.cases) ? loaded.cases : [...(defaults.cases || [])],
+      investigations: Array.isArray(loaded?.investigations) ? loaded.investigations : [...(defaults.investigations || [])],
+      tasks: Array.isArray(loaded?.tasks) ? loaded.tasks : [...(defaults.tasks || [])],
+      evidence: Array.isArray(loaded?.evidence) ? loaded.evidence : [...(defaults.evidence || [])],
+      iocs: Array.isArray(loaded?.iocs) ? loaded.iocs : [...(defaults.iocs || [])],
+      findings: Array.isArray(loaded?.findings) ? loaded.findings : [...(defaults.findings || [])],
+      agent_events: loaded?.agent_events && typeof loaded.agent_events === 'object' && !Array.isArray(loaded.agent_events)
         ? loaded.agent_events
         : { ...(defaults.agent_events || {}) },
-      malware_samples: loaded?.malware_samples?.length ? loaded.malware_samples : [...(defaults.malware_samples || [])],
-      analyses: loaded?.analyses?.length ? loaded.analyses : [...(defaults.analyses || [])],
-      datasets: loaded?.datasets?.length ? loaded.datasets : [...(defaults.datasets || [])],
-      models: loaded?.models?.length ? loaded.models : [...(defaults.models || [])],
-      reports: loaded?.reports?.length ? loaded.reports : [...(defaults.reports || [])],
-      detection_rules: loaded?.detection_rules?.length ? loaded.detection_rules : [...(defaults.detection_rules || [])],
-      tools: loaded?.tools?.length ? loaded.tools : [...(defaults.tools || [])],
-      tool_logs: loaded?.tool_logs?.length ? loaded.tool_logs : [...(defaults.tool_logs || [])],
-      audit_logs: loaded?.audit_logs?.length ? loaded.audit_logs : [],
+      malware_samples: Array.isArray(loaded?.malware_samples) ? loaded.malware_samples : [...(defaults.malware_samples || [])],
+      analyses: Array.isArray(loaded?.analyses) ? loaded.analyses : [...(defaults.analyses || [])],
+      datasets: Array.isArray(loaded?.datasets) ? loaded.datasets : [...(defaults.datasets || [])],
+      models: Array.isArray(loaded?.models) ? loaded.models : [...(defaults.models || [])],
+      reports: Array.isArray(loaded?.reports) ? loaded.reports : [...(defaults.reports || [])],
+      detection_rules: Array.isArray(loaded?.detection_rules) ? loaded.detection_rules : [...(defaults.detection_rules || [])],
+      tools: Array.isArray(loaded?.tools) ? loaded.tools : [...(defaults.tools || [])],
+      tool_logs: Array.isArray(loaded?.tool_logs) ? loaded.tool_logs : [...(defaults.tool_logs || [])],
+      audit_logs: Array.isArray(loaded?.audit_logs) ? loaded.audit_logs : [],
     };
     this.commit();
   }
 
   public commit(): void {
+    const temporaryPath = `${DB_SNAPSHOT_PATH}.${process.pid}.${crypto.randomUUID()}.tmp`;
     try {
-      fs.writeFileSync(DB_SNAPSHOT_PATH, JSON.stringify(this.tables, null, 2), { encoding: 'utf8', mode: 0o600 });
-    } catch (err) {
-      console.error('[NEXSUS DB] Commit error:', err);
+      const snapshot = JSON.stringify(this.tables, null, 2);
+      fs.writeFileSync(temporaryPath, snapshot, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      fs.renameSync(temporaryPath, DB_SNAPSHOT_PATH);
+    } catch (error) {
+      try {
+        if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath);
+      } catch {
+        // Preserve the original persistence error.
+      }
+      throw new Error(`[NEXSUS DB] Failed to persist snapshot at ${DB_SNAPSHOT_PATH}.`, { cause: error });
     }
   }
 
