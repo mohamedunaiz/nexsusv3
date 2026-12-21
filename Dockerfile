@@ -1,22 +1,25 @@
-# ---- Frontend build stage ----
-FROM node:22-slim AS frontend-build
+# ---- Build frontend ----
+FROM node:22-slim AS build
 WORKDIR /app
-COPY package.json package-lock.json* ./
+COPY package.json ./
 RUN npm install
 COPY . .
-RUN npm run build
+RUN npm run typecheck && npm test && npm run build
 
-# ---- Production stage (Python/FastAPI) ----
-FROM python:3.12-slim AS production
+# ---- Node/Express runtime ----
+FROM node:22-slim AS production
 WORKDIR /app
 ENV NODE_ENV=production
-ENV PYTHONUNBUFFERED=1
+ENV PORT=3000
+ENV NEXSUS_DATA_DIR=/app/data/nexsus
 
-COPY python-server/requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+COPY package.json ./
+RUN npm install --omit=dev
+COPY server.ts ./server.ts
+COPY src ./src
+COPY --from=build /app/dist ./dist
 
-COPY python-server/app ./app
-COPY --from=frontend-build /app/dist ./dist
-
-EXPOSE 8000
-CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Persist this mount outside the container lifecycle.
+VOLUME ["/app/data"]
+EXPOSE 3000
+CMD ["npm", "start"]
