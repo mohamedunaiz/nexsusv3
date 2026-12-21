@@ -1,85 +1,94 @@
 # CyberResearch-X — NEXSUS SOC Command Center v3
 
-> **An AI-assisted SOC platform with a React/Vite frontend and Python/FastAPI security backend.**
+NEXSUS is an AI-assisted security operations command center with a React dashboard, a TypeScript/Express API, specialist investigation workflows, malware static-analysis utilities, IOC extraction, and evidence handling.
 
-[![Frontend](https://img.shields.io/badge/Frontend-Vite%20%2B%20React-646CFF)](#)
-[![Backend](https://img.shields.io/badge/Backend-Python%20%2B%20FastAPI-009688)](#)
-[![Security](https://img.shields.io/badge/Focus-SOC%20%2B%20Threat%20Intel-red)](#)
-[![Malware Intelligence](https://img.shields.io/badge/Engine-Malware%20Intelligence-purple)](#)
+> **Runtime note:** The current backend is Node.js + Express + TypeScript. The historical Python/FastAPI backend is not present in this repository. Do not use the old Python setup instructions.
 
-## Overview
+## Current architecture
 
-NEXSUS v3 is the Python/FastAPI evolution of NEXSUS. It combines SOC dashboarding, case/IOC management, AI-assisted investigation, specialist agents, malware intelligence, PCAP metadata analysis, knowledge extraction and evidence fusion.
+- **Frontend:** React 19 + Vite 6.
+- **API and application server:** Express 5 + TypeScript in `server.ts`.
+- **Runtime:** Node.js 22.14 or newer; `tsx` runs the TypeScript server in development and production.
+- **AI provider integration:** Google GenAI SDK, enabled when `GEMINI_API_KEY` is configured.
+- **Client-side identity/data integration:** Firebase Web SDK. This is separate from the server's local snapshot store; see [Architecture](docs/architecture.md).
+- **Current server persistence:** local JSON snapshot files under `NEXSUS_DATA_DIR`. This is an interim, single-process adapter—not PostgreSQL and not suitable for multiple server replicas.
 
-The architecture deliberately separates **measurable malware evidence from LLM reasoning**.
+## Malware analysis boundary
 
-## Malware Intelligence Engine
+The repository contains static feature extraction, rule-based checks, similarity/classification utilities, and IOC extraction. Uploaded samples are written to local quarantine/object directories. The current dynamic-sandbox telemetry function is synthetic; it does **not** start gVisor, a microVM, or execute uploaded samples. Dynamic execution must remain disabled until a separately deployed and reviewed isolation service is connected.
 
-**Evidence Intake → Static Features → Rule Engine → Similarity Engine → Baseline Classifier → Knowledge Extraction → Evidence Fusion → Verdict**
+The LLM is an analysis assistant, not the source of deterministic malware verdicts. Preserve structured evidence and provenance in investigation results.
 
-The design principle is:
+## Requirements
 
-**The LLM is not the detector.**
+- Node.js **22.14+**
+- npm 10+ (or a compatible package manager)
+- A writable persistent directory for runtime state
 
-The backend first produces structured evidence such as hashes, entropy, PE/ELF metadata, rule hits, similarity scores and classifier probabilities. The agent layer reasons over that structured output.
+## Local development
 
-## PCAP Boundary
+```bash
+npm install
+cp .env.example .env
+npm run dev
+```
 
-PCAP uploads are decoded passively. The application can extract packet counts, endpoints, ports, DNS names, HTTP Host values and TLS SNI metadata.
+The Express server mounts Vite middleware in development. By default it listens on port `3000`.
 
-Dynamic sandbox execution is intentionally outside the application boundary and requires an isolated external adapter.
+## Build and verification
 
-## Architecture
+```bash
+npm run typecheck
+npm test
+npm run build
+npm start
+```
 
-**Analyst → React/Vite → FastAPI → Authentication / SOC / Cases / IOCs / Malware Intelligence / PCAP / Knowledge / AI**
+- `npm run typecheck` runs TypeScript checking.
+- `npm test` runs the Vitest suite.
+- `npm run build` builds the frontend into `dist/`.
+- `npm start` runs the Express server through `tsx` in production mode; set `NODE_ENV=production` so it serves `dist/`.
 
-## Local Development
+## Configuration
 
-Frontend:
+Copy `.env.example` to `.env`. Configure only the values needed for the environment.
 
-    npm install
-    npm run dev
+| Variable | Purpose |
+|---|---|
+| `PORT` | HTTP port; defaults to `3000`. |
+| `NODE_ENV` | Set to `production` to serve the built frontend. |
+| `NEXSUS_DATA_DIR` | Durable directory for JSON snapshot, quarantine and local sample objects. |
+| `GEMINI_API_KEY` | Optional Google GenAI API key. |
+| `ALLOWED_ORIGINS` | Allowed browser origins, where supported by the API configuration. |
+| `JWT_SECRET`, `CSRF_SECRET`, `TOOL_ENCRYPTION_KEY` | Security secrets used by relevant application modules. |
+| `ADMIN_INITIAL_PASSWORD`, `ANALYST_INITIAL_PASSWORD`, `VIEWER_INITIAL_PASSWORD` | Bootstrap credentials for the relevant auth flow. |
 
-Backend:
+Never commit real `.env` files, API keys, credentials, uploaded evidence, or runtime data.
 
-    cd python-server
-    pip install -r requirements.txt
-    python -m uvicorn app.main:app --reload --port 8000
+## Persistence and deployment
 
-## Environment
+The JSON snapshot adapter is a temporary single-instance implementation. Configure `NEXSUS_DATA_DIR` to a durable mounted volume, restrict filesystem access, and back up the directory. Do not run multiple API replicas against the same JSON file.
 
-- GEMINI_API_KEY
-- JWT_SECRET
-- CSRF_SECRET
-- TOOL_ENCRYPTION_KEY
-- ADMIN_INITIAL_PASSWORD
-- ANALYST_INITIAL_PASSWORD
-- VIEWER_INITIAL_PASSWORD
+For production multi-instance use, replace the adapter with PostgreSQL and a dedicated object-storage service. The required migration plan and current limitations are documented in [Database Persistence](docs/database-persistence.md).
 
-Never commit real .env files or secrets.
+The current `s3://` evidence URI is a compatibility label; it does not prove that an S3 bucket or remote object store is connected.
 
-## Verification
+## Security principles
 
-    npm test
-    npm run typecheck
-    cd python-server
-    python -m pytest -q
+1. Treat uploaded files as untrusted data.
+2. Never execute malware on the API host.
+3. Keep API credentials server-side.
+4. Enforce authentication and role authorization on every protected API.
+5. Keep audit and evidence provenance.
+6. Fail closed when persistence or quarantine writes fail.
+7. Do not describe simulated agent output or sandbox telemetry as verified observations.
 
-## Production Security
+## Project documents
 
-Before deployment:
-
-1. Set strong secrets.
-2. Configure operator passwords.
-3. Verify authentication and authorization.
-4. Review allowed origins.
-5. Confirm tool credentials are encrypted.
-6. Verify security-audit results.
-7. Keep external sandbox execution disabled unless an isolated reviewed adapter is deployed.
-
-## Security Philosophy
-
-**Evidence → analysis → correlation → analyst validation → response**
+- [Architecture and runtime boundaries](docs/architecture.md)
+- [Database persistence status and migration plan](docs/database-persistence.md)
+- [Firestore security specification](security_spec.md)
+- [Production pages notes](PRODUCTION_PAGES.md)
 
 ## Author
 
