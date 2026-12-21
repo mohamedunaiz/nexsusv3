@@ -273,6 +273,7 @@ describe('End-to-End Malware Investigation Pipeline Audit (Requirements 1-9)', (
       uploadedBy: 'Operator',
       uploadedAt: '10:00:00',
       status: 'Analyzing',
+      tags: ['powershell', 'dropper'],
       sha256: 'a'.repeat(64),
       previewContent: 'powershell -enc JABjAD0ATgBlAHcALQBPAGIAagBlAGMAdAA= https://evil-c2.org/gate.php 185.220.101.5',
     };
@@ -389,6 +390,7 @@ describe('End-to-End Malware Investigation Pipeline Audit (Requirements 1-9)', (
       uploadedBy: 'Operator',
       uploadedAt: '10:05:00',
       status: 'Analyzing',
+      tags: ['screenshot'],
     };
     const staticFinding = generateFinding('malware-analysis', unsupportedArtifact);
     expect(staticFinding.summary).toContain('Static Analysis: UNSUPPORTED FILE TYPE');

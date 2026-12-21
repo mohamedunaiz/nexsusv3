@@ -1,4 +1,4 @@
-export type ArtifactType = 'file' | 'image' | 'link' | 'pcap' | 'code' | 'log';
+export type ArtifactType = 'file' | 'image' | 'link' | 'pcap' | 'code' | 'log' | 'script' | 'screenshot';
 
 export type CanonicalVerdict =
   | 'malicious'

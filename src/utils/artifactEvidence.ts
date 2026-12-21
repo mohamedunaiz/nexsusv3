@@ -208,7 +208,7 @@ export function buildEvidenceContext(artifact: EvidenceArtifact): EvidenceContex
     artifact.sha256 ||
     sample?.sha256 ||
     iocs.find((i) => i.type === 'sha256')?.value ||
-    computeSha256Hex(rawText || artifact.name);
+    computeSha256Hex(Buffer.from(rawText || artifact.name, 'utf8'));
   const md5 = sample?.md5 || iocs.find((i) => i.type === 'md5')?.value;
   const sha1 = sample?.sha1 || iocs.find((i) => i.type === 'sha1')?.value;
 
