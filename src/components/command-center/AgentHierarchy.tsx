@@ -74,7 +74,6 @@ export const AgentHierarchy: React.FC<AgentHierarchyProps> = ({
     stemX,
     masterBusY,
     commandConnections,
-    pipelineConnections,
   } = useAgentHierarchyConnections(
     innerContainerRef,
     cardRefs,
@@ -192,7 +191,7 @@ export const AgentHierarchy: React.FC<AgentHierarchyProps> = ({
             </defs>
 
             {/* ARCHON Central Ingress Stem & Beacon Hub */}
-            {(flowMode === 'all' || flowMode === 'command') && (
+            {flowMode === 'command' && (
               <g id="archon-central-stem">
                 {/* Central Vertical Stem inside the Bus Corridor */}
                 <line 
@@ -255,7 +254,7 @@ export const AgentHierarchy: React.FC<AgentHierarchyProps> = ({
               return (
                 <g key={`row-bus-group-${rIdx}`} id={`bus-row-${rIdx}`}>
                   {/* If Row > 0: Vertical Trunk connecting primary bus to secondary row bus */}
-                  {(flowMode === 'all' || flowMode === 'command') && rIdx > 0 && (
+                  {flowMode === 'command' && rIdx > 0 && (
                     <g id={`bus-trunk-row-${rIdx}`}>
                       <line 
                         x1={stemX} 
@@ -274,7 +273,7 @@ export const AgentHierarchy: React.FC<AgentHierarchyProps> = ({
                   )}
 
                   {/* Horizontal Distribution Bus Bar for this row */}
-                  {(flowMode === 'all' || flowMode === 'command') && (
+                  {flowMode === 'command' && (
                     <line 
                       x1={rowBus.firstX} 
                       y1={rowBus.busY} 
@@ -291,7 +290,7 @@ export const AgentHierarchy: React.FC<AgentHierarchyProps> = ({
                     return (
                       <g key={`agent-connector-${conn.agentId}`}>
                         {/* Active Bus Segment from Central Stem/Trunk to Agent Card */}
-                        {(flowMode === 'all' || flowMode === 'command') && conn.isActive && (
+                        {flowMode === 'command' && conn.isActive && (
                           <line
                             x1={stemX}
                             y1={conn.busY}
@@ -341,7 +340,7 @@ export const AgentHierarchy: React.FC<AgentHierarchyProps> = ({
                         />
 
                         {/* Joint Node on Bus Bar */}
-                        {(flowMode === 'all' || flowMode === 'command') && (
+                        {flowMode === 'command' && (
                           <circle 
                             cx={conn.busPoint.x} 
                             cy={conn.busPoint.y} 
@@ -391,36 +390,6 @@ export const AgentHierarchy: React.FC<AgentHierarchyProps> = ({
               );
             })}
 
-            {/* Inter-Agent Pipeline Cascade Streams (Conduits between Stages Snapped to Nearest Edges) */}
-            {(flowMode === 'all' || flowMode === 'pipeline') && (
-              <g id="pipeline-cascade-conduits">
-                {pipelineConnections.map((pipe) => {
-                  return (
-                    <g key={pipe.id}>
-                      <path 
-                        d={pipe.path} 
-                        fill="none" 
-                        stroke={pipe.isActive ? '#38bdf8' : '#581c87'} 
-                        strokeWidth={pipe.isActive ? '1.5' : '1'} 
-                        strokeOpacity={pipe.isActive ? 0.85 : 0.35} 
-                        strokeDasharray={pipe.isActive ? '4 4' : '2 2'}
-                        className={pipe.isActive ? 'animate-data-flow' : undefined}
-                      />
-                      {pipe.isActive && (
-                        <>
-                          <polygon 
-                            points={pipe.arrowPoints} 
-                            fill="#38bdf8" 
-                            opacity="0.9"
-                          />
-                          <circle cx={pipe.midPoint.x} cy={pipe.midPoint.y} r="2.5" fill="#38bdf8" className="animate-pulse" />
-                        </>
-                      )}
-                    </g>
-                  );
-                })}
-              </g>
-            )}
           </svg>
 
           {/* Bus Corridor Spacing Zone: Provides exact vertical clearance for Archon master bus & labels */}

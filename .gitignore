@@ -15,7 +15,7 @@ build/
 *.sqlite3
 *.sqlite-shm
 *.sqlite-wal
-data/
+/data/
 DRAFT_firestore.rules
 # NEXSUS runtime state and quarantined evidence
-data/
+/data/
