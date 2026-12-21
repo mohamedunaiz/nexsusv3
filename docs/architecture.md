@@ -10,8 +10,9 @@ React 19 + Vite 6
   |
   | HTTP / JSON
   v
-Express 5 + TypeScript (server.ts)
-  |-- REST endpoints
+Express 5 + TypeScript (server.ts bootstrap)
+  |-- API route modules (system, news, AI chat)
+  |-- Remaining REST endpoints and application state (server.ts)
   |-- Google GenAI integration (optional; GEMINI_API_KEY)
   |-- IOC extraction and malware static-analysis utilities
   |-- Local JSON snapshot adapter
@@ -60,3 +61,13 @@ API gateway / Express services
 ```
 
 The target topology is a migration plan, not the current implementation.
+
+## Backend modularization status
+
+`server.ts` remains the application bootstrap and still owns most routes and
+in-memory application state. The health/readiness/version, news/feed, and AI
+chat endpoints have been extracted into routers under `src/api/routes/`.
+The readiness router receives its table-name lookup as a dependency rather
+than importing the persistence adapter directly. See
+[`backend-route-map.md`](./backend-route-map.md) for the current endpoint and
+dependency inventory.

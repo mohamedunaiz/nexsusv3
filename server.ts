@@ -5,8 +5,10 @@ import crypto from 'crypto';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import multer from 'multer';
-import { GoogleGenAI } from '@google/genai';
 import { extractIOCs } from './src/utils/iocExtraction.ts';
+import { createAiRouter } from './src/api/routes/aiRoutes.ts';
+import { createNewsRouter } from './src/api/routes/newsRoutes.ts';
+import { createSystemRouter } from './src/api/routes/systemRoutes.ts';
 import {
   evaluateMalwareDetector,
   calculateSampleSimilarity,
@@ -756,29 +758,7 @@ function requireRole(allowedRoles: UserRole[]) {
 // ---------------------------------------------------------------------------
 // Core API Routes
 // ---------------------------------------------------------------------------
-
-// Health check
-app.get('/api/health', (_req: Request, res: Response) => {
-  res.json({ status: 'healthy', version: '3.0.0', timestamp: new Date().toISOString() });
-});
-
-// Readiness check
-app.get('/api/ready', (_req: Request, res: Response) => {
-  res.json({
-    status: 'ready',
-    version: '3.0.0',
-    services: {
-      database: 'connected',
-      tables: productionDb.getTableNames(),
-      orchestrator: 'active',
-      specialists: 'ready',
-      toolGateway: 'healthy',
-      sandbox: 'isolated',
-      storage: 'immutable_object_storage_vault',
-    },
-    timestamp: new Date().toISOString(),
-  });
-});
+app.use(createSystemRouter({ getTableNames: () => productionDb.getTableNames() }));
 
 // Relational Database Schema & Table Inventory (Item 1)
 app.get('/api/database/schema', requireRole(['Admin', 'Analyst', 'Viewer']), (_req: Request, res: Response) => {
@@ -851,17 +831,6 @@ app.post('/api/users', requireRole(['Admin']), (req: Request, res: Response) => 
   productionDb.tables.users.push(newUser);
   productionDb.commit();
   res.status(201).json({ success: true, user: newUser });
-});
-
-// Version check
-app.get('/api/version', (_req: Request, res: Response) => {
-  res.json({
-    version: '3.0.0',
-    platform: 'NEXSUS Production Security Intelligence Platform',
-    build: 'nexsus-v3-prod',
-    engine: 'V8/Node ' + process.version,
-    timestamp: new Date().toISOString(),
-  });
 });
 
 // CSRF token retrieval
@@ -3581,227 +3550,12 @@ app.post('/api/investigations/:id/events', (req: Request, res: Response) => {
 // ---------------------------------------------------------------------------
 // Threat Intelligence News & Feed Ingestion (/api/news/*)
 // ---------------------------------------------------------------------------
-const DEFAULT_CYBER_AFFAIRS = [
-  {
-    id: 'news-cisa-01',
-    title: 'CISA Adds Known Exploited Vulnerability to Catalog: CVE-2024-38077 Windows RDLCS RCE',
-    source: 'CISA Alert',
-    category: 'Vulnerability Advisory',
-    severity: 'CRITICAL',
-    publishedAt: new Date(Date.now() - 3600000 * 2).toISOString(),
-    url: 'https://www.cisa.gov/known-exploited-vulnerabilities-catalog',
-    summary: 'Adversaries observed actively exploiting critical remote code execution flaw in Windows Remote Desktop Licensing Service. Immediate patching and network isolation mandated for federal agencies.',
-    cves: ['CVE-2024-38077'],
-    tags: ['RCE', 'Windows', 'Active Exploitation', 'CISA KEV'],
-  },
-  {
-    id: 'news-apt-02',
-    title: 'APT29 Cozy Bear Spearphishing Campaign Leveraging Obfuscated PowerShell Cradles',
-    source: 'Threatpost Cyber Intel',
-    category: 'APT Campaign',
-    severity: 'HIGH',
-    publishedAt: new Date(Date.now() - 3600000 * 6).toISOString(),
-    url: 'https://threatpost.com/apt29-phishing-campaign-analysis',
-    summary: 'Campaign targets diplomatic entities using multi-stage reflective DLL loaders and C2 traffic disguised as legitimate cloud service API synchronization.',
-    actors: ['APT29', 'Cozy Bear'],
-    tags: ['APT29', 'Spearphishing', 'Cobalt Strike', 'Reflective Injection'],
-  },
-  {
-    id: 'news-ransom-03',
-    title: 'LockBit 3.0 Ransomware Variants Utilizing VSSAdmin and BCDEdit Evasion Scripts',
-    source: 'BleepingComputer Alert',
-    category: 'Ransomware Brief',
-    severity: 'HIGH',
-    publishedAt: new Date(Date.now() - 3600000 * 14).toISOString(),
-    url: 'https://bleepingcomputer.com/news/security/lockbit-3-variants-evasion',
-    summary: 'LockBit affiliates deploy automated batch scripts that systematically delete Volume Shadow Copies and disable Windows recovery before initiating high-entropy AES encryption.',
-    tags: ['LockBit', 'Ransomware', 'VSSAdmin', 'Shadow Copies'],
-  },
-  {
-    id: 'news-nist-04',
-    title: 'NIST NVD Update: CVSS 9.8 Flaw Identified in OpenSSH Server RegreSSHion (CVE-2024-6387)',
-    source: 'NIST National Vulnerability Database',
-    category: 'Vulnerability Advisory',
-    severity: 'CRITICAL',
-    publishedAt: new Date(Date.now() - 3600000 * 22).toISOString(),
-    url: 'https://nvd.nist.gov/vuln/detail/CVE-2024-6387',
-    summary: 'Signal handler race condition in OpenSSH sshd allows unauthenticated remote code execution as root on glibc-based Linux systems.',
-    cves: ['CVE-2024-6387'],
-    tags: ['OpenSSH', 'RCE', 'RegreSSHion', 'Linux Root'],
-  },
-  {
-    id: 'news-cloud-05',
-    title: 'Threat Actor Abuse of Discord CDN and Cloudflare Workers for C2 Relays and Data Exfiltration',
-    source: 'Mandiant Threat Intelligence',
-    category: 'Threat Landscape',
-    severity: 'MEDIUM',
-    publishedAt: new Date(Date.now() - 3600000 * 30).toISOString(),
-    url: 'https://mandiant.com/resources/blog/cloud-relay-abuse-c2',
-    summary: 'Stealer malware developers increasingly utilize consumer cloud APIs to bypass perimeter inspection and exfiltrate browser credentials and crypto wallet tokens.',
-    tags: ['Cloud Relay', 'C2', 'Data Exfiltration', 'Infostealer'],
-  },
-];
-
-const handleDailyNews = (_req: Request, res: Response) => {
-  res.json({
-    success: true,
-    total: DEFAULT_CYBER_AFFAIRS.length,
-    timestamp: new Date().toISOString(),
-    feed: 'NEXSUS Daily Cyber Threat Current Affairs',
-    articles: DEFAULT_CYBER_AFFAIRS,
-    news: DEFAULT_CYBER_AFFAIRS,
-  });
-};
-
-app.get('/api/news/daily-current-affairs', handleDailyNews);
-app.post('/api/news/daily-current-affairs', handleDailyNews);
-
-const handleFetchFeed = async (req: Request, res: Response) => {
-  const feedUrl = (req.query?.url as string) || (req.body?.url as string) || 'https://www.cisa.gov/rss/all.xml';
-  try {
-    let items = DEFAULT_CYBER_AFFAIRS;
-    if (feedUrl && !feedUrl.includes('localhost') && feedUrl.startsWith('http')) {
-      try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 4000);
-        const resp = await fetch(feedUrl, { signal: controller.signal });
-        clearTimeout(timeout);
-        if (resp.ok) {
-          const text = await resp.text();
-          const titles = Array.from(text.matchAll(/<title>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?<\/title>/gi)).map((m) => m[1]);
-          const links = Array.from(text.matchAll(/<link>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?<\/link>/gi)).map((m) => m[1]);
-          const descriptions = Array.from(text.matchAll(/<description>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?<\/description>/gi)).map((m) => m[1]);
-          if (titles.length > 1) {
-            items = titles.slice(1, 10).map((title, i) => ({
-              id: `feed-item-${i}`,
-              title: title.replace(/<[^>]+>/g, ''),
-              source: feedUrl,
-              category: 'RSS Feed',
-              severity: /critical|zero-day|rce/i.test(title) ? 'CRITICAL' : /exploit|ransomware|cve/i.test(title) ? 'HIGH' : 'MEDIUM',
-              publishedAt: new Date().toISOString(),
-              url: links[i + 1] || feedUrl,
-              summary: (descriptions[i + 1] || title).replace(/<[^>]+>/g, '').slice(0, 300),
-              tags: ['Cyber Threat', 'RSS Ingested'],
-            }));
-          }
-        }
-      } catch (e) {
-        // Fallback gracefully to default cyber affairs
-      }
-    }
-
-    res.json({
-      success: true,
-      feedUrl,
-      fetchedAt: new Date().toISOString(),
-      count: items.length,
-      items,
-      news: items,
-    });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: err?.message || 'Failed to fetch feed' });
-  }
-};
-
-app.get('/api/news/fetch-feed', handleFetchFeed);
-app.post('/api/news/fetch-feed', handleFetchFeed);
+app.use(createNewsRouter());
 
 // ---------------------------------------------------------------------------
 // AI Orchestration Chat (/api/ai/chat)
 // ---------------------------------------------------------------------------
-function inferSpecialistDelegations(query: string, reply: string): string[] {
-  const text = (query + ' ' + reply).toLowerCase();
-  const d: string[] = [];
-  if (/malware|payload|exe|decompile|amsi|dll|c2/i.test(text)) d.push('MALWARE ANALYSIS');
-  if (/ioc|hash|sha256|ip|domain|url|cve/i.test(text)) d.push('IOC EXTRACTION');
-  if (/network|pcap|traffic|beacon|dns|packet/i.test(text)) d.push('NETWORK ANALYSIS');
-  if (/threat|actor|apt|campaign|intel/i.test(text)) d.push('THREAT INTEL');
-  if (/verify|confidence|false positive|validate/i.test(text)) d.push('VERIFICATION AGENT');
-  if (/mitigat|block|firewall|contain|isolate/i.test(text)) d.push('MITIGATION');
-  return d.length > 0 ? d.slice(0, 3) : ['THREAT INTEL', 'MALWARE ANALYSIS'];
-}
-
-function generateDeterministicArchonReply(query: string): { reply: string; delegations: string[] } {
-  const q = query.toLowerCase();
-  let reply = '';
-  let delegations: string[] = [];
-
-  if (q.includes('beacon') || q.includes('c2') || q.includes('cobalt')) {
-    reply =
-      'ARCHON ORCHESTRATION DIRECTIVE: High-priority C2 beacon activity evaluated. I have instructed Network Analysis to isolate the egress channel and requested Threat Intel to correlate IP/domain indicators with known threat infrastructure. A containment proposal has been queued for analyst confirmation.';
-    delegations = ['NETWORK ANALYSIS', 'THREAT INTEL', 'MITIGATION'];
-  } else if (q.includes('malware') || q.includes('sample') || q.includes('payload') || q.includes('exe')) {
-    reply =
-      'ARCHON ANALYSIS: Sample triage engaged. Static feature extraction, PE header validation, and entropy clustering are running against our in-memory ruleset. Specialist agents are cross-referencing imports and suspicious API calls.';
-    delegations = ['MALWARE ANALYSIS', 'IOC EXTRACTION'];
-  } else if (q.includes('ioc') || q.includes('hash') || q.includes('ip') || q.includes('domain')) {
-    reply =
-      'ARCHON IOC HARVESTING: Extracted indicators have been routed to the Multi-Tool Gateway (VirusTotal, AlienVault OTX, AbuseIPDB). Confidence scoring and threat graph linking are underway.';
-    delegations = ['IOC EXTRACTION', 'THREAT INTEL'];
-  } else {
-    reply =
-      `ARCHON COMMAND DIRECTIVE: Directive acknowledged: "${query.slice(0, 60)}...". Coordinating fleet specialists across threat detection, network forensics, and mitigation playbooks. SOC telemetry nominal.`;
-    delegations = inferSpecialistDelegations(query, '');
-  }
-
-  return { reply, delegations };
-}
-
-app.post('/api/ai/chat', async (req: Request, res: Response) => {
-  const { messages = [], model = 'gemini-2.5-flash', providerId = 'google' } = req.body || {};
-  const lastUserMsg = [...messages].reverse().find((m: any) => m.role === 'user');
-  const userContent = lastUserMsg?.content || '';
-
-  // Try real Gemini API if key is present
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (apiKey && providerId === 'google') {
-    try {
-      const ai = new GoogleGenAI({ apiKey });
-      const systemInstruction =
-        'You are ARCHON, the CEO AI Orchestrator for the NEXSUS CyberResearch-X Security Operations Command Center. You direct 8 specialist cybersecurity agents. Speak with authoritative, precise tactical cyber intelligence style.';
-      
-      const contents = messages.map((m: any) => ({
-        role: m.role === 'assistant' || m.role === 'ceo' ? 'model' : 'user',
-        parts: [{ text: m.content || '' }],
-      }));
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents,
-        config: {
-          systemInstruction,
-          temperature: 0.2,
-          maxOutputTokens: 1024,
-        },
-      });
-
-      const replyText = response.text || 'Directive acknowledged by ARCHON.';
-      return res.json({
-        success: true,
-        data: {
-          reply: replyText,
-          model: 'gemini-2.5-flash',
-          provider: 'Google Gemini',
-          delegations: inferSpecialistDelegations(userContent, replyText),
-        },
-      });
-    } catch (err: any) {
-      console.warn('Gemini call failed or timed out, falling back to deterministic Archon engine:', err.message);
-    }
-  }
-
-  // Fallback to deterministic Archon response
-  const fallback = generateDeterministicArchonReply(userContent);
-  res.json({
-    success: true,
-    data: {
-      reply: fallback.reply,
-      model: model || 'archon-soc-orchestrator',
-      provider: 'NEXSUS Archon Core',
-      delegations: fallback.delegations,
-    },
-  });
-});
+app.use(createAiRouter());
 
 // ---------------------------------------------------------------------------
 // Dev / Production Serving

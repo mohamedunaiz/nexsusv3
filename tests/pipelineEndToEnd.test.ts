@@ -106,6 +106,59 @@ function buildSyntheticPEBuffer(): Buffer {
 }
 
 describe('End-to-End Malware Investigation Pipeline Audit (Requirements 1-9)', () => {
+  it('serves the extracted system, news, and AI routes through the application', async () => {
+    const [healthResponse, readyResponse, versionResponse] = await Promise.all([
+      fetch(`${baseUrl}/api/health`),
+      fetch(`${baseUrl}/api/ready`),
+      fetch(`${baseUrl}/api/version`),
+    ]);
+    const [health, ready, version] = await Promise.all([
+      healthResponse.json(),
+      readyResponse.json(),
+      versionResponse.json(),
+    ]);
+
+    expect(health).toMatchObject({ status: 'healthy', version: '3.0.0' });
+    expect(Number.isNaN(Date.parse(health.timestamp))).toBe(false);
+    expect(ready).toMatchObject({
+      status: 'ready',
+      version: '3.0.0',
+      services: { database: 'connected', orchestrator: 'active', sandbox: 'isolated' },
+    });
+    expect(ready.services.tables).toEqual(expect.any(Array));
+    expect(version).toMatchObject({
+      version: '3.0.0',
+      platform: 'NEXSUS Production Security Intelligence Platform',
+      build: 'nexsus-v3-prod',
+    });
+    expect(version.engine).toBe(`V8/Node ${process.version}`);
+
+    const dailyNewsResponses = await Promise.all([
+      fetch(`${baseUrl}/api/news/daily-current-affairs`),
+      fetch(`${baseUrl}/api/news/daily-current-affairs`, { method: 'POST' }),
+    ]);
+    const [dailyNews, postedNews] = await Promise.all(dailyNewsResponses.map((response) => response.json()));
+    expect(dailyNews.articles).toHaveLength(5);
+    expect(dailyNews.articles).toEqual(dailyNews.news);
+    expect(postedNews.articles).toEqual(dailyNews.articles);
+
+    const feedResponse = await fetch(`${baseUrl}/api/news/fetch-feed?url=http://localhost/feed`);
+    const feed = await feedResponse.json();
+    expect(feed).toMatchObject({ success: true, feedUrl: 'http://localhost/feed', count: 5 });
+
+    const chatResponse = await fetch(`${baseUrl}/api/ai/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        providerId: 'local',
+        messages: [{ role: 'user', content: 'Investigate a C2 beacon' }],
+      }),
+    });
+    const chat = await chatResponse.json();
+    expect(chat.data.reply).toContain('High-priority C2 beacon activity evaluated');
+    expect(chat.data.delegations).toEqual(['NETWORK ANALYSIS', 'THREAT INTEL', 'MITIGATION']);
+  });
+
   it('1 & 2. Analyzes actual uploaded PE bytes end-to-end and persists Sample -> Analysis -> Findings -> Evidence to disk', async () => {
     const peBuffer = buildSyntheticPEBuffer();
     const expectedSha256 = crypto.createHash('sha256').update(peBuffer).digest('hex');
