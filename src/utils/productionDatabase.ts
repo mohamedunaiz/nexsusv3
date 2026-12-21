@@ -367,8 +367,8 @@ export function quarantineAndStoreUploadedSample(params: {
       fs.chmodSync(quarantinePath, 0o600);
     }
     fs.writeFileSync(quarantinePath, params.buffer, { mode: 0o400 });
-  } catch (e) {
-    console.warn('[Quarantine] Notice:', e);
+  } catch (error) {
+    throw new Error(`[Quarantine] Failed to store sample ${sha256}.`, { cause: error });
   }
   stages.push('quarantine');
 
@@ -379,8 +379,8 @@ export function quarantineAndStoreUploadedSample(params: {
       fs.chmodSync(objectStoragePath, 0o600);
     }
     fs.writeFileSync(objectStoragePath, params.buffer, { mode: 0o400 });
-  } catch (e) {
-    console.warn('[ObjectStorage] Notice:', e);
+  } catch (error) {
+    throw new Error(`[Object storage] Failed to store sample ${sha256}.`, { cause: error });
   }
   const objectStorageUri = `s3://nexsus-immutable-evidence-vault/samples/${sha256}.bin`;
   stages.push('object storage');
